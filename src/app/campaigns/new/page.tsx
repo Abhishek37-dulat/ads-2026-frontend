@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { Icon } from "@/components/Icon";
 import { PMark, PStack, SupportPill } from "@/components/primitives";
 import { api, streamUrl } from "@/lib/api";
+import { getToken, useSessionUser } from "@/lib/auth";
 import { useCapabilities, useConnections } from "@/lib/hooks";
 import { OBJECTIVES, PLATFORMS, RATIOS, GRADS, fmt, platformKey } from "@/lib/registry";
 import type { CapabilityMatrix, FindingView, IntentResponse, LaunchResponse } from "@/lib/types";
@@ -73,6 +74,7 @@ const inpStyle: React.CSSProperties = {
 
 export default function WizardPage() {
   const router = useRouter();
+  const user = useSessionUser();
   const [step, setStep] = useState(0);
   const [c, setC] = useState<Brief>({
     goal: "", objective: null, destType: null, destValue: "", privacyUrl: "",
@@ -109,8 +111,10 @@ export default function WizardPage() {
         </div>
         <div style={{ fontFamily: "var(--font-display)", fontWeight: 700, fontSize: 15 }}>New campaign</div>
         <div className="chip" style={{ cursor: "default", padding: "4px 9px" }}>
-          <span className="ws-logo" style={{ background: "#B45309", width: 16, height: 16, flex: "0 0 16px", fontSize: 9, borderRadius: 4 }}>NC</span>
-          Northwind Coffee
+          <span className="ws-logo" style={{ background: "#B45309", width: 16, height: 16, flex: "0 0 16px", fontSize: 9, borderRadius: 4 }}>
+            {(user?.workspaceName ?? "Workspace").slice(0, 2).toUpperCase()}
+          </span>
+          {user?.workspaceName ?? "Workspace"}
         </div>
         <div style={{ flex: 1 }} />
         <div className="muted mono" style={{ fontSize: 12 }}>Step {step + 1} / {WIZ_STEPS.length}</div>
@@ -163,7 +167,7 @@ export default function WizardPage() {
         </div>
 
         {/* live preview */}
-        <LivePreview c={c} />
+        <LivePreview c={c} workspaceName={user?.workspaceName ?? "Workspace"} />
       </div>
 
       {/* footer nav */}
@@ -831,22 +835,38 @@ function StepLaunch({ c, onDone }: { c: Brief; onDone: () => void }) {
 
     const ws = new WebSocket(streamUrl("launch"));
     wsRef.current = ws;
-    ws.onmessage = (ev) => {
-      try {
-        const msg = JSON.parse(ev.data);
-        if (msg.topic === "launch" && msg.platform && msg.campaignId === c.campaignId) {
-          setProgress((s) => ({ ...s, [platformKey(msg.platform)]: msg.status }));
-        }
-      } catch {
-        /* ignore */
-      }
-    };
+    try {
+      await new Promise<void>((resolve, reject) => {
+        ws.onopen = () => {
+          const token = getToken();
+          if (token) ws.send(JSON.stringify({ type: "auth", token }));
+          else reject(new Error("Missing session"));
+        };
+        ws.onerror = () => reject(new Error("Realtime connection failed"));
+        ws.onclose = () => reject(new Error("Realtime authentication failed"));
+        ws.onmessage = (ev) => {
+          try {
+            const msg = JSON.parse(ev.data);
+            if (msg.type === "authenticated") {
+              resolve();
+            } else if (msg.topic === "launch" && msg.platform && msg.campaignId === c.campaignId) {
+              setProgress((s) => ({ ...s, [platformKey(msg.platform)]: msg.status }));
+            }
+          } catch {
+            /* ignore */
+          }
+        };
+      });
 
-    const res = await api.post<LaunchResponse>(`/v1/campaigns/${c.campaignId}/launch`, {
-      platforms: c.platforms.map((p) => p.toUpperCase()),
-      idempotencyKey: c.campaignId,
-    });
-    setWorkflowId(res.workflowId);
+      const res = await api.post<LaunchResponse>(`/v1/campaigns/${c.campaignId}/launch`, {
+        platforms: c.platforms.map((p) => p.toUpperCase()),
+        idempotencyKey: c.campaignId,
+      });
+      setWorkflowId(res.workflowId);
+    } catch {
+      ws.close();
+      setPhase("review");
+    }
   }
 
   if (phase === "done") {
@@ -948,7 +968,7 @@ function StepLaunch({ c, onDone }: { c: Brief; onDone: () => void }) {
 }
 
 /* ===================== LIVE PREVIEW PANEL ===================== */
-function LivePreview({ c }: { c: Brief }) {
+function LivePreview({ c, workspaceName }: { c: Brief; workspaceName: string }) {
   const grad = c.creative ? GRADS[c.creative] : "var(--surface-3)";
   const [tab, setTab] = useState<"ad" | "obj">("ad");
   const previewPlatform = c.platforms[0] || "meta";
@@ -966,7 +986,7 @@ function LivePreview({ c }: { c: Brief }) {
             <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 12px" }}>
               <PMark id={previewPlatform} size="sm" />
               <div style={{ minWidth: 0, flex: 1 }}>
-                <div style={{ fontSize: 12, fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>Northwind Coffee</div>
+                <div style={{ fontSize: 12, fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{workspaceName}</div>
                 <div style={{ fontSize: 10, color: "var(--ink-3)" }}>Sponsored · {PLATFORMS[previewPlatform].name}</div>
               </div>
               <Icon name="dots" size={16} className="muted" style={{ marginLeft: "auto" }} />

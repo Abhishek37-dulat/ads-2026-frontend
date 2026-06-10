@@ -6,6 +6,7 @@ import { Topbar } from "@/components/Topbar";
 import { Icon } from "@/components/Icon";
 import { PMark, PStack, Spark, StatusBadge } from "@/components/primitives";
 import { useAnalytics, useCampaigns, useConnections, useDashboard } from "@/lib/hooks";
+import { useSessionUser } from "@/lib/auth";
 import { GRADS, fmt, platformKey } from "@/lib/registry";
 import type { CampaignSummary } from "@/lib/types";
 
@@ -31,6 +32,7 @@ export default function HomePage() {
   const { data: campaigns } = useCampaigns();
   const { data: connections } = useConnections();
   const { data: analytics } = useAnalytics();
+  const user = useSessionUser();
 
   const live = (campaigns ?? []).filter((c) => c.status === "live" || c.status === "launching");
   const needsAttn = (connections ?? []).filter((c) => c.status !== "connected");
@@ -49,7 +51,7 @@ export default function HomePage() {
     <div className="content">
       <Topbar
         title="Command Center"
-        sub="Northwind Coffee"
+        sub={user?.workspaceName}
         actions={
           <Link className="btn btn-accent" href="/campaigns/new">
             <Icon name="rocket" size={16} /> New Campaign
@@ -66,7 +68,7 @@ export default function HomePage() {
                 <span className="live-dot" /> {live.length} campaigns live
               </div>
               <h2 style={{ fontSize: 26, color: "#fff", letterSpacing: "-.03em", maxWidth: 380, marginTop: 4 }}>
-                Good morning, Ana. Launch across every platform in 90 seconds.
+                Good morning, {user?.name?.split(" ")[0] ?? "there"}. Launch across every platform in 90 seconds.
               </h2>
               <p style={{ color: "rgba(255,255,255,.66)", marginTop: 10, fontSize: 14, maxWidth: 420 }}>
                 Describe your goal in plain language — Relay maps it to objectives, resizes creative for every platform, and fans it out through one queue.

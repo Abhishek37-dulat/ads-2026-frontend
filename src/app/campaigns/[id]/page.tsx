@@ -9,6 +9,7 @@ import { Icon } from "@/components/Icon";
 import { PMark, Spark, StatusBadge } from "@/components/primitives";
 import { api } from "@/lib/api";
 import { useAnalytics, useCampaign } from "@/lib/hooks";
+import { useSessionUser } from "@/lib/auth";
 import { GRADS, OBJECTIVES, fmt, platformKey } from "@/lib/registry";
 
 const OBJ_GRAD: Record<string, string> = {
@@ -27,6 +28,7 @@ export default function CampaignDetailPage() {
   const { data: c, isLoading } = useCampaign(id);
   const { data: analytics } = useAnalytics(id);
   const [busy, setBusy] = useState(false);
+  const user = useSessionUser();
 
   async function act(fn: () => Promise<unknown>) {
     setBusy(true);
@@ -42,7 +44,7 @@ export default function CampaignDetailPage() {
   if (isLoading || !c) {
     return (
       <div className="content">
-        <Topbar title="Campaign" sub="Northwind Coffee" />
+        <Topbar title="Campaign" sub={user?.workspaceName} />
         <div className="page muted" style={{ fontSize: 13 }}>Loading…</div>
       </div>
     );

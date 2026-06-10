@@ -7,6 +7,7 @@ import { Topbar } from "@/components/Topbar";
 import { Icon } from "@/components/Icon";
 import { PStack, StatusBadge } from "@/components/primitives";
 import { useCampaigns } from "@/lib/hooks";
+import { useSessionUser } from "@/lib/auth";
 import { GRADS, OBJECTIVES, fmt, platformKey } from "@/lib/registry";
 import type { CampaignSummary } from "@/lib/types";
 
@@ -31,6 +32,7 @@ const FILTERS: [string, string][] = [
 export default function CampaignsPage() {
   const router = useRouter();
   const { data: campaigns } = useCampaigns();
+  const user = useSessionUser();
   const [filter, setFilter] = useState("all");
   const [view, setView] = useState<"table" | "grid">("table");
 
@@ -40,7 +42,7 @@ export default function CampaignsPage() {
     <div className="content">
       <Topbar
         title="Campaigns"
-        sub="Northwind Coffee"
+        sub={user?.workspaceName}
         actions={
           <Link className="btn btn-accent" href="/campaigns/new">
             <Icon name="plus" size={16} /> New

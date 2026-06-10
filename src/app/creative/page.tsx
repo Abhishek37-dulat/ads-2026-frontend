@@ -4,6 +4,7 @@ import { Fragment, useState } from "react";
 import { Topbar } from "@/components/Topbar";
 import { Icon } from "@/components/Icon";
 import { GRADS, RATIOS } from "@/lib/registry";
+import { useSessionUser } from "@/lib/auth";
 
 interface Asset {
   id: string;
@@ -35,6 +36,7 @@ const PIPELINE = [
 
 export default function CreativePage() {
   const [sel, setSel] = useState<Asset>(CREATIVES[0]);
+  const user = useSessionUser();
 
   const validation: [string, string, string][] = [
     ["Headline length", "Google: 27/30 · Meta: 27/40", "pass"],
@@ -45,7 +47,7 @@ export default function CreativePage() {
 
   return (
     <div className="content">
-      <Topbar title="Creative Engine" sub="Northwind Coffee" actions={<button className="btn btn-accent"><Icon name="upload" size={16} /> Upload asset</button>} />
+      <Topbar title="Creative Engine" sub={user?.workspaceName} actions={<button className="btn btn-accent"><Icon name="upload" size={16} /> Upload asset</button>} />
       <div className="page page-wide">
         <div className="page-head">
           <div>

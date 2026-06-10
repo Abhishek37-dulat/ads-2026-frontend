@@ -5,6 +5,7 @@ import { Topbar } from "@/components/Topbar";
 import { Icon } from "@/components/Icon";
 import { Donut, PMark } from "@/components/primitives";
 import { useAnalytics } from "@/lib/hooks";
+import { useSessionUser } from "@/lib/auth";
 import { PLATFORMS, fmt, platformKey } from "@/lib/registry";
 
 type MetricKey = "spend" | "impr" | "clicks" | "conv";
@@ -19,6 +20,7 @@ const COLORS: Record<MetricKey, string> = { spend: "var(--accent)", impr: "#0E74
 
 export default function AnalyticsPage() {
   const { data: rows } = useAnalytics();
+  const user = useSessionUser();
   const data = rows ?? [];
   const [range, setRange] = useState("30d");
   const [metric, setMetric] = useState<MetricKey>("spend");
@@ -43,7 +45,7 @@ export default function AnalyticsPage() {
 
   return (
     <div className="content">
-      <Topbar title="Analytics" sub="Northwind Coffee" actions={<button className="btn btn-ghost"><Icon name="download" size={15} /> Export</button>} />
+      <Topbar title="Analytics" sub={user?.workspaceName} actions={<button className="btn btn-ghost"><Icon name="download" size={15} /> Export</button>} />
       <div className="page page-wide">
         <div className="page-head">
           <div>

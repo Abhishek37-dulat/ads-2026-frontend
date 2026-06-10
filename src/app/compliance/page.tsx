@@ -4,6 +4,7 @@ import { Topbar } from "@/components/Topbar";
 import { Icon } from "@/components/Icon";
 import { PMark, SupportPill } from "@/components/primitives";
 import { useCapabilities } from "@/lib/hooks";
+import { useSessionUser } from "@/lib/auth";
 import { OBJECTIVES, PLATFORMS, platformKey } from "@/lib/registry";
 import type { CapabilityMatrix } from "@/lib/types";
 
@@ -27,6 +28,7 @@ const LIMITS: [string, number, number, string][] = [
 
 export default function CompliancePage() {
   const { data: caps } = useCapabilities();
+  const user = useSessionUser();
   // platforms with real adapters (present in the backend capability matrix)
   const order = caps ? (Object.keys(caps) as string[]).map(platformKey).sort() : ["meta", "google", "tiktok", "linkedin"];
 
@@ -35,7 +37,7 @@ export default function CompliancePage() {
 
   return (
     <div className="content">
-      <Topbar title="Compliance" sub="Northwind Coffee" />
+      <Topbar title="Compliance" sub={user?.workspaceName} />
       <div className="page page-wide">
         <div className="page-head">
           <div>
