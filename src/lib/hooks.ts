@@ -9,6 +9,7 @@ import type {
   ConnectionView,
   DashboardStats,
   MetricRollup,
+  CreativeView,
 } from "./types";
 
 export const useDashboard = () =>
@@ -34,6 +35,12 @@ export const useCapabilities = () =>
   useQuery({
     queryKey: ["capabilities"],
     queryFn: () => api.get<CapabilityMatrix>("/v1/capabilities"),
+  });
+
+export const useCreatives = () =>
+  useQuery({
+    queryKey: ["creatives"],
+    queryFn: () => api.get<CreativeView[]>("/v1/creatives"),
   });
 
 export const useAnalytics = (campaignId?: string) =>

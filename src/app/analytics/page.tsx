@@ -24,6 +24,9 @@ export default function AnalyticsPage() {
   const data = rows ?? [];
   const [range, setRange] = useState("30d");
   const [metric, setMetric] = useState<MetricKey>("spend");
+  const currencies = [...new Set(data.map((row) => row.currency).filter(Boolean))];
+  const mixedCurrencies = currencies.length > 1;
+  const money = (value: number, currency?: string) => `${currency || currencies[0] || "USD"} ${value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
   const totals = data.reduce(
     (a, m) => ({ spend: a.spend + m.spend, impr: a.impr + m.impressions, clicks: a.clicks + m.clicks, conv: a.conv + m.conversions, revenue: a.revenue + m.revenue }),
@@ -36,7 +39,7 @@ export default function AnalyticsPage() {
     .sort((a, b) => b.value - a.value);
 
   const cards: [MetricKey, string, string][] = [
-    ["spend", "Spend", fmt.money(totals.spend)],
+    ["spend", "Spend", mixedCurrencies ? "Mixed currencies" : money(totals.spend)],
     ["impr", "Impressions", fmt.num(totals.impr)],
     ["clicks", "Clicks", fmt.num(totals.clicks)],
     ["conv", "Conversions", fmt.num(totals.conv)],
@@ -63,7 +66,7 @@ export default function AnalyticsPage() {
           <div className="card card-pad" style={{ textAlign: "center", color: "var(--ink-3)", marginBottom: 18 }}>
             <Icon name="chart" size={26} className="muted" />
             <div style={{ fontWeight: 600, marginTop: 8 }}>No metrics yet</div>
-            <div style={{ fontSize: 12.5, marginTop: 3 }}>Launch a campaign and seed metrics from its detail page to populate analytics.</div>
+            <div style={{ fontSize: 12.5, marginTop: 3 }}>Connect Meta and sync the account to import real campaign insights.</div>
           </div>
         )}
 
@@ -108,7 +111,7 @@ export default function AnalyticsPage() {
                   <Donut segments={share} size={120} thickness={16} />
                   <div style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", textAlign: "center" }}>
                     <div>
-                      <div style={{ fontFamily: "var(--font-display)", fontWeight: 700, fontSize: 18 }}>{fmt.money(totals.spend)}</div>
+                      <div style={{ fontFamily: "var(--font-display)", fontWeight: 700, fontSize: 18 }}>{mixedCurrencies ? "Mixed" : money(totals.spend)}</div>
                       <div className="muted" style={{ fontSize: 10 }}>total</div>
                     </div>
                   </div>
@@ -140,17 +143,17 @@ export default function AnalyticsPage() {
               </thead>
               <tbody>
                 {data.map((m) => (
-                  <tr key={m.platform}>
+                  <tr key={`${m.platform}-${m.currency}`}>
                     <td>
                       <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
                         <PMark id={platformKey(m.platform)} size="sm" />
                         <span style={{ fontWeight: 600, fontSize: 13 }}>{PLATFORMS[platformKey(m.platform)]?.name ?? m.platform}</span>
                       </div>
                     </td>
-                    <td style={{ textAlign: "right", fontWeight: 600 }}>{fmt.money(m.spend)}</td>
+                    <td style={{ textAlign: "right", fontWeight: 600 }}>{money(m.spend, m.currency)}</td>
                     <td style={{ textAlign: "right" }} className="mono">{fmt.num(m.clicks)}</td>
                     <td style={{ textAlign: "right" }} className="mono">{m.conversions}</td>
-                    <td style={{ textAlign: "right" }} className="mono">{fmt.money(m.revenue)}</td>
+                    <td style={{ textAlign: "right" }} className="mono">{money(m.revenue, m.currency)}</td>
                   </tr>
                 ))}
                 {data.length === 0 && (

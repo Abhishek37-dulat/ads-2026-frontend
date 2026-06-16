@@ -6,9 +6,9 @@ import { Icon } from "@/components/Icon";
 import { PMark, PStack, SupportPill } from "@/components/primitives";
 import { api, streamUrl } from "@/lib/api";
 import { getToken, useSessionUser } from "@/lib/auth";
-import { useCapabilities, useConnections } from "@/lib/hooks";
-import { OBJECTIVES, PLATFORMS, RATIOS, GRADS, fmt, platformKey } from "@/lib/registry";
-import type { CapabilityMatrix, FindingView, IntentResponse, LaunchResponse } from "@/lib/types";
+import { useCapabilities, useConnections, useCreatives } from "@/lib/hooks";
+import { OBJECTIVES, PLATFORMS, fmt, platformKey } from "@/lib/registry";
+import type { CapabilityMatrix, ConnectionView, CreativeView, FindingView, IntentResponse, LaunchResponse, MetaAssetView, MetaTargetingOption } from "@/lib/types";
 
 /* ---- wizard model ---- */
 interface Brief {
@@ -28,8 +28,17 @@ interface Brief {
   body: string;
   cta: string;
   platforms: string[]; // lower-case registry keys
+  connectionIds: string[];
+  pageId: string;
+  instagramAccountId: string;
+  pixelId: string;
+  leadFormId: string;
+  appId: string;
+  specialAdCategories: string[];
+  placements: string[];
   budgetMode: "daily" | "lifetime";
   budget: number;
+  endTime: string;
   split: "auto" | "even";
   campaignId: string | null;
 }
@@ -79,13 +88,15 @@ export default function WizardPage() {
   const [c, setC] = useState<Brief>({
     goal: "", objective: null, destType: null, destValue: "", privacyUrl: "",
     geo: [], radius: 25, age: [18, 65], gender: "all", interests: [], audiences: [],
-    creative: null, headline: "", body: "", cta: "Learn more", platforms: [],
-    budgetMode: "daily", budget: 120, split: "auto", campaignId: null,
+    creative: null, headline: "", body: "", cta: "Learn more", platforms: [], connectionIds: [],
+    pageId: "", instagramAccountId: "", pixelId: "", leadFormId: "", appId: "", specialAdCategories: [], placements: [],
+    budgetMode: "daily", budget: 120, endTime: "", split: "auto", campaignId: null,
   });
   const set = (patch: Partial<Brief>) => setC((p) => ({ ...p, ...patch }));
 
   const { data: caps } = useCapabilities();
   const { data: connections } = useConnections();
+  const { data: creatives } = useCreatives();
 
   const stepId = WIZ_STEPS[step].id;
   const canNext = (() => {
@@ -94,7 +105,7 @@ export default function WizardPage() {
     if (stepId === "audience") return c.geo.length > 0;
     if (stepId === "creative") return !!c.creative && c.headline.trim().length > 0;
     if (stepId === "platforms") return c.platforms.length > 0;
-    if (stepId === "budget") return c.budget > 0;
+    if (stepId === "budget") return c.budget > 0 && (c.budgetMode === "daily" || !!c.endTime);
     return true;
   })();
 
@@ -157,8 +168,8 @@ export default function WizardPage() {
           <div key={step} className="fade-up" style={{ maxWidth: 640, margin: "0 auto" }}>
             {stepId === "goal" && <StepGoal c={c} set={set} />}
             {stepId === "objective" && <StepObjective c={c} set={set} />}
-            {stepId === "audience" && <StepAudience c={c} set={set} />}
-            {stepId === "creative" && <StepCreative c={c} set={set} />}
+            {stepId === "audience" && <StepAudience c={c} set={set} connections={connections} />}
+            {stepId === "creative" && <StepCreative c={c} set={set} creatives={creatives ?? []} />}
             {stepId === "platforms" && <StepPlatforms c={c} set={set} caps={caps} connections={connections} />}
             {stepId === "budget" && <StepBudget c={c} set={set} />}
             {stepId === "preflight" && <StepPreflight c={c} set={set} />}
@@ -366,6 +377,9 @@ function StepObjective({ c, set }: { c: Brief; set: (p: Partial<Brief>) => void 
               <input value={c.privacyUrl} onChange={(e) => set({ privacyUrl: e.target.value })} placeholder="https://example.com/privacy" style={{ ...inpStyle, marginTop: 6 }} />
             </div>
           )}
+          <Field label="Special ad category" hint="Select every category that applies. Leave empty for ordinary ads.">
+            <div style={{ display: "flex", gap: 7, flexWrap: "wrap" }}>{["HOUSING", "EMPLOYMENT", "CREDIT", "ISSUES_ELECTIONS_POLITICS"].map((category) => <button key={category} className={"chip" + (c.specialAdCategories.includes(category) ? " on accent" : "")} onClick={() => set({ specialAdCategories: c.specialAdCategories.includes(category) ? c.specialAdCategories.filter((value) => value !== category) : [...c.specialAdCategories, category] })}>{category.replaceAll("_", " ")}</button>)}</div>
+          </Field>
         </div>
       )}
     </div>
@@ -373,10 +387,13 @@ function StepObjective({ c, set }: { c: Brief; set: (p: Partial<Brief>) => void 
 }
 
 /* ===================== STEP 3 — AUDIENCE ===================== */
-const INTERESTS = ["Coffee", "Specialty drinks", "Home barista", "Sustainability", "Foodies", "Cold brew", "Local services", "Home improvement", "Fitness", "Wellness"];
-
-function StepAudience({ c, set }: { c: Brief; set: (p: Partial<Brief>) => void }) {
+function StepAudience({ c, set, connections }: { c: Brief; set: (p: Partial<Brief>) => void; connections?: ConnectionView[] }) {
   const [geoInput, setGeoInput] = useState("");
+  const [interestInput, setInterestInput] = useState("");
+  const [audienceInput, setAudienceInput] = useState("");
+  const [results, setResults] = useState<MetaTargetingOption[]>([]);
+  const [searching, setSearching] = useState(false);
+  const metaConnection = connections?.find((connection) => connection.platform === "META" && connection.status === "connected");
   const toggle = (key: "geo" | "interests" | "audiences", val: string) => {
     const arr = c[key].includes(val) ? c[key].filter((x) => x !== val) : [...c[key], val];
     set({ [key]: arr } as Partial<Brief>);
@@ -384,6 +401,15 @@ function StepAudience({ c, set }: { c: Brief; set: (p: Partial<Brief>) => void }
   const addGeo = (g: string) => {
     if (g && !c.geo.includes(g)) set({ geo: [...c.geo, g] });
     setGeoInput("");
+  };
+  const search = async (type: "location" | "interest" | "audience", query: string) => {
+    if (!metaConnection) return;
+    setSearching(true);
+    try {
+      setResults(await api.get<MetaTargetingOption[]>(`/v1/connections/meta/${metaConnection.id}/targeting/search?type=${type}&q=${encodeURIComponent(query)}`));
+    } finally {
+      setSearching(false);
+    }
   };
   return (
     <div>
@@ -402,10 +428,10 @@ function StepAudience({ c, set }: { c: Brief; set: (p: Partial<Brief>) => void }
         </div>
         <div style={{ display: "flex", gap: 8 }}>
           <input value={geoInput} onChange={(e) => setGeoInput(e.target.value)} onKeyDown={(e) => e.key === "Enter" && addGeo(geoInput)} placeholder="Add a country, city or region…" style={inpStyle} />
-          <button className="btn btn-soft" onClick={() => addGeo(geoInput)}>
-            <Icon name="plus" size={15} />
-          </button>
+          <button className="btn btn-soft" disabled={searching || !metaConnection} onClick={() => search("location", geoInput)}>Search Meta</button>
+          <button className="btn btn-ghost" onClick={() => addGeo(geoInput)}><Icon name="plus" size={15} /></button>
         </div>
+        <SearchResults results={results.filter((result) => result.type === "location")} selected={c.geo} onSelect={(result) => addGeo(result.name)} />
       </Field>
 
       <Field label="Demographics">
@@ -429,18 +455,25 @@ function StepAudience({ c, set }: { c: Brief; set: (p: Partial<Brief>) => void }
         </div>
       </Field>
 
-      <Field label="Interests" hint="Relay's normalized taxonomy — adapters translate to native interest IDs">
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 7 }}>
-          {INTERESTS.map((it) => (
-            <button key={it} className={"chip" + (c.interests.includes(it) ? " on accent" : "")} onClick={() => toggle("interests", it)} style={{ fontSize: 12.5 }}>
-              {c.interests.includes(it) && <Icon name="check" size={12} />}
-              {it}
-            </button>
-          ))}
-        </div>
+      <Field label="Interests" hint="Search Meta's current targeting taxonomy">
+        <div style={{ display: "flex", gap: 8 }}><input value={interestInput} onChange={(event) => setInterestInput(event.target.value)} style={inpStyle} placeholder="Search interests" /><button className="btn btn-soft" disabled={searching || !metaConnection || !interestInput} onClick={() => search("interest", interestInput)}>Search Meta</button></div>
+        <SearchResults results={results.filter((result) => result.type === "interest")} selected={c.interests} onSelect={(result) => toggle("interests", result.name)} />
       </Field>
+
+      <Field label="Custom audiences" hint="Only audiences accessible to the selected workspace authorization are returned">
+        <div style={{ display: "flex", gap: 8 }}><input value={audienceInput} onChange={(event) => setAudienceInput(event.target.value)} style={inpStyle} placeholder="Search custom audiences" /><button className="btn btn-soft" disabled={searching || !metaConnection} onClick={() => search("audience", audienceInput)}>Search Meta</button></div>
+        <SearchResults results={results.filter((result) => result.type === "custom_audience")} selected={c.audiences} onSelect={(result) => toggle("audiences", result.id)} />
+      </Field>
+      {!metaConnection && <div className="muted" style={{ fontSize: 12, marginTop: 12 }}>Connect a healthy Meta account to use native targeting search. Locations can still be entered manually.</div>}
     </div>
   );
+}
+
+function SearchResults({ results, selected, onSelect }: { results: MetaTargetingOption[]; selected: string[]; onSelect: (result: MetaTargetingOption) => void }) {
+  return <div style={{ display: "flex", flexWrap: "wrap", gap: 7, marginTop: 9 }}>{results.map((result) => {
+    const on = selected.includes(result.id) || selected.includes(result.name);
+    return <button key={`${result.type}-${result.id}`} className={"chip" + (on ? " on accent" : "")} onClick={() => onSelect(result)}>{on && <Icon name="check" size={12} />}{result.name}</button>;
+  })}</div>;
 }
 
 function DualRange({ value, onChange }: { value: [number, number]; onChange: (v: [number, number]) => void }) {
@@ -457,69 +490,24 @@ function DualRange({ value, onChange }: { value: [number, number]; onChange: (v:
 }
 
 /* ===================== STEP 4 — CREATIVE ===================== */
-function StepCreative({ c, set }: { c: Brief; set: (p: Partial<Brief>) => void }) {
-  const [uploading, setUploading] = useState(false);
-  const grad = c.creative || "gradient-amber";
+function StepCreative({ c, set, creatives }: { c: Brief; set: (p: Partial<Brief>) => void; creatives: CreativeView[] }) {
   const hMax = 40, bMax = 90;
-
-  const doUpload = (g: string) => {
-    setUploading(true);
-    setTimeout(() => { set({ creative: g }); setUploading(false); }, 1200);
-  };
-
   return (
     <div>
       <div className="eyebrow"><Icon name="image" size={14} /> Step 4</div>
-      <h1 style={{ fontSize: 28 }}>Add your creative</h1>
-      <p className="mut2" style={{ marginTop: 8 }}>Upload once. The creative engine smart-crops and transcodes it into every platform&apos;s required spec.</p>
-
-      {!c.creative ? (
-        <div style={{ marginTop: 20 }}>
-          {uploading ? (
-            <div className="card" style={{ padding: 40, textAlign: "center", borderStyle: "dashed", borderColor: "var(--accent-line)", background: "var(--accent-soft)" }}>
-              <span className="spinner" style={{ width: 28, height: 28, margin: "0 auto", borderWidth: 3 }} />
-              <div style={{ fontWeight: 600, marginTop: 14 }}>Processing asset…</div>
-              <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>Detecting subject · generating 5 aspect ratios · trimming video</div>
-            </div>
-          ) : (
-            <div className="card" style={{ padding: 36, textAlign: "center", borderStyle: "dashed", borderWidth: 2, borderColor: "var(--line-3)" }}>
-              <div style={{ width: 52, height: 52, borderRadius: 14, background: "var(--accent-soft)", color: "var(--accent)", display: "grid", placeItems: "center", margin: "0 auto" }}>
-                <Icon name="upload" size={24} />
-              </div>
-              <div style={{ fontWeight: 600, fontSize: 15, marginTop: 14 }}>Drop an image or video</div>
-              <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>or pick from your library — JPG, PNG, MP4 up to 4GB</div>
-              <div style={{ display: "flex", gap: 9, justifyContent: "center", marginTop: 18, flexWrap: "wrap" }}>
-                {([["gradient-amber", "cold-brew-hero.jpg"], ["gradient-cyan", "pour-shot-15s.mp4"], ["gradient-violet", "lumen-promo.mp4"]] as [string, string][]).map(([g, n]) => (
-                  <button key={g} className="chip" onClick={() => doUpload(g)} style={{ padding: "6px 11px" }}>
-                    <span style={{ width: 16, height: 16, borderRadius: 4, background: GRADS[g] }} /> {n}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-      ) : (
-        <div className="fade-up" style={{ marginTop: 20 }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12 }}>
-            <Icon name="checkCircle" size={17} style={{ color: "var(--go)" }} />
-            <span style={{ fontWeight: 600, fontSize: 14 }}>Generated 5 formats from 1 upload</span>
-            <span className="badge accent" style={{ marginLeft: "auto" }}><Icon name="sparkles" size={11} /> Smart-cropped</span>
-            <button className="btn btn-sm btn-soft" onClick={() => set({ creative: null })}><Icon name="refresh" size={13} /> Replace</button>
-          </div>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(5,1fr)", gap: 10 }}>
-            {RATIOS.map((r) => (
-              <div key={r.id}>
-                <div style={{ aspectRatio: `${r.w}/${r.h}`, borderRadius: 10, background: GRADS[grad], position: "relative", overflow: "hidden", border: "1px solid var(--line)" }}>
-                  <div style={{ position: "absolute", inset: 0, border: "1.5px dashed rgba(255,255,255,.5)", margin: 6, borderRadius: 6 }} />
-                  <span className="mono" style={{ position: "absolute", top: 5, left: 6, fontSize: 9.5, fontWeight: 700, color: "#fff", background: "rgba(0,0,0,.3)", padding: "1px 5px", borderRadius: 4 }}>{r.id}</span>
-                </div>
-                <div style={{ fontSize: 11, fontWeight: 600, marginTop: 5 }}>{r.label}</div>
-                <div className="muted" style={{ fontSize: 10 }}>{r.where}</div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
+      <h1 style={{ fontSize: 28 }}>Choose a real creative</h1>
+      <p className="mut2" style={{ marginTop: 8 }}>Select an uploaded image, video, or carousel. Upload new assets from the Creative Library.</p>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 10, marginTop: 20 }}>
+        {creatives.map((creative) => {
+          const on = c.creative === creative.id;
+          return <button key={creative.id} onClick={() => set({ creative: creative.id })} style={{ textAlign: "left", padding: 12, borderRadius: "var(--r)", border: `1.5px solid ${on ? "var(--accent)" : "var(--line)"}`, background: on ? "var(--accent-soft)" : "var(--surface)" }}>
+            <div style={{ aspectRatio: "16/10", borderRadius: 8, background: creative.kind === "VIDEO" ? "linear-gradient(135deg,#111827,#4F46E5)" : creative.kind === "CAROUSEL" ? "linear-gradient(135deg,#7C2D12,#F59E0B)" : "linear-gradient(135deg,#0F766E,#5EEAD4)", color: "#fff", display: "grid", placeItems: "center" }}><Icon name={creative.kind === "VIDEO" ? "play" : creative.kind === "CAROUSEL" ? "layers" : "image"} size={25} /></div>
+            <div style={{ fontWeight: 600, fontSize: 12.5, marginTop: 8, overflow: "hidden", textOverflow: "ellipsis" }}>{creative.name}</div>
+            <div className="mono muted" style={{ fontSize: 10 }}>{creative.kind}</div>
+          </button>;
+        })}
+      </div>
+      {creatives.length === 0 && <div className="card card-pad muted" style={{ marginTop: 20 }}>No uploaded creatives. Open Creative Library and upload one first.</div>}
 
       <Field label="Headline" hint={`Pre-validated against the tightest platform limit (${hMax} chars)`}>
         <CharInput value={c.headline} onChange={(v) => set({ headline: v })} max={hMax} placeholder="Slow-steeped cold brew" />
@@ -554,20 +542,27 @@ function CharInput({ value, onChange, max, textarea, placeholder }: { value: str
 }
 
 /* ===================== STEP 5 — PLATFORMS (capability matrix from backend) ===================== */
-const PLATFORM_ORDER = ["meta", "google", "tiktok", "linkedin", "pinterest", "snap", "reddit", "microsoft", "amazon", "x"];
-
-function StepPlatforms({ c, set, caps, connections }: { c: Brief; set: (p: Partial<Brief>) => void; caps?: CapabilityMatrix; connections?: { platform: string; status: string }[] }) {
+function StepPlatforms({ c, set, caps, connections }: { c: Brief; set: (p: Partial<Brief>) => void; caps?: CapabilityMatrix; connections?: ConnectionView[] }) {
   const objName = OBJECTIVES.find((o) => o.id === c.objective)?.name;
-  const connected = new Set((connections ?? []).filter((x) => x.status === "connected").map((x) => platformKey(x.platform)));
-
-  const level = (id: string): "full" | "none" =>
-    c.objective && caps?.[id.toUpperCase() as keyof CapabilityMatrix]?.includes(c.objective as never) ? "full" : "none";
-
-  const eligible = (id: string) => level(id) === "full" && connected.has(id);
-
-  const toggle = (id: string) => {
-    if (!eligible(id)) return;
-    set({ platforms: c.platforms.includes(id) ? c.platforms.filter((x) => x !== id) : [...c.platforms, id] });
+  const eligibleConnections = (connections ?? []).filter((connection) => connection.status === "connected" && c.objective && caps?.[connection.platform]?.includes(c.objective as never));
+  const primary = eligibleConnections.find((connection) => c.connectionIds.includes(connection.id));
+  const [assets, setAssets] = useState<MetaAssetView[]>([]);
+  useEffect(() => {
+    if (!primary?.authorizationId) return setAssets([]);
+    api.get<MetaAssetView[]>(`/v1/connections/meta/authorizations/${primary.authorizationId}/assets`).then(setAssets).catch(() => setAssets([]));
+  }, [primary?.authorizationId]);
+  const toggle = (connection: ConnectionView) => {
+    const on = c.connectionIds.includes(connection.id);
+    const connectionIds = on ? [] : [connection.id];
+    const selected = eligibleConnections.filter((item) => connectionIds.includes(item.id));
+    const primary = selected[0];
+    set({
+      connectionIds,
+      platforms: [...new Set(selected.map((item) => platformKey(item.platform)))],
+      pageId: primary?.defaultPageId ?? "",
+      instagramAccountId: primary?.defaultInstagramAccountId ?? "",
+      pixelId: primary?.defaultPixelId ?? "",
+    });
   };
 
   return (
@@ -579,31 +574,26 @@ function StepPlatforms({ c, set, caps, connections }: { c: Brief; set: (p: Parti
       </p>
 
       <div style={{ display: "flex", alignItems: "center", gap: 10, margin: "18px 0 12px" }}>
-        <button className="btn btn-sm btn-soft" onClick={() => set({ platforms: PLATFORM_ORDER.filter(eligible) })}>
-          Select all eligible
+        <button className="btn btn-sm btn-soft" onClick={() => set({ connectionIds: eligibleConnections[0] ? [eligibleConnections[0].id] : [], platforms: eligibleConnections[0] ? [platformKey(eligibleConnections[0].platform)] : [], pageId: eligibleConnections[0]?.defaultPageId ?? "", instagramAccountId: eligibleConnections[0]?.defaultInstagramAccountId ?? "", pixelId: eligibleConnections[0]?.defaultPixelId ?? "" })}>
+          Select first eligible
         </button>
-        <span className="muted" style={{ fontSize: 12.5 }}>{c.platforms.length} selected</span>
+        <span className="muted" style={{ fontSize: 12.5 }}>{c.connectionIds.length ? "1 account selected" : "Choose an account"}</span>
       </div>
 
       <div style={{ display: "grid", gridTemplateColumns: "repeat(2,1fr)", gap: 10 }}>
-        {PLATFORM_ORDER.map((id) => {
+        {eligibleConnections.map((connection) => {
+          const id = platformKey(connection.platform);
           const p = PLATFORMS[id];
-          if (!p) return null;
-          const lvl = level(id);
-          const isConn = connected.has(id);
-          const disabled = lvl === "none" || !isConn;
-          const on = c.platforms.includes(id);
+          const on = c.connectionIds.includes(connection.id);
           return (
-            <button key={id} disabled={disabled} onClick={() => toggle(id)} style={{ textAlign: "left", display: "flex", gap: 12, alignItems: "center", padding: "13px 14px", borderRadius: "var(--r)", border: "1.5px solid " + (on ? "var(--accent)" : "var(--line)"), background: on ? "var(--accent-soft)" : "var(--surface)", opacity: disabled ? 0.5 : 1, cursor: disabled ? "not-allowed" : "pointer" }}>
+            <button key={connection.id} onClick={() => toggle(connection)} style={{ textAlign: "left", display: "flex", gap: 12, alignItems: "center", padding: "13px 14px", borderRadius: "var(--r)", border: "1.5px solid " + (on ? "var(--accent)" : "var(--line)"), background: on ? "var(--accent-soft)" : "var(--surface)", cursor: "pointer" }}>
               <PMark id={id} size="lg" />
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
-                  <span style={{ fontWeight: 600, fontSize: 14 }}>{p.name}</span>
-                  <SupportPill level={lvl} />
+                  <span style={{ fontWeight: 600, fontSize: 14 }}>{connection.accountName}</span>
+                  <SupportPill level="full" />
                 </div>
-                <div className="muted" style={{ fontSize: 11.5, marginTop: 2 }}>
-                  {lvl === "none" ? "Not available for this objective" : isConn ? p.sub : "Not connected — link it first"}
-                </div>
+                <div className="muted" style={{ fontSize: 11.5, marginTop: 2 }}>{p.name} · {connection.externalAccountId} · {connection.currency}</div>
               </div>
               <div style={{ width: 22, height: 22, borderRadius: 6, border: "1.5px solid " + (on ? "var(--accent)" : "var(--line-3)"), background: on ? "var(--accent)" : "transparent", display: "grid", placeItems: "center", flex: "0 0 22px" }}>
                 {on && <Icon name="check" size={14} style={{ color: "#fff" }} />}
@@ -611,7 +601,16 @@ function StepPlatforms({ c, set, caps, connections }: { c: Brief; set: (p: Parti
             </button>
           );
         })}
+        {eligibleConnections.length === 0 && <div className="card card-pad muted">No connected account supports this objective. Connect and configure Meta first.</div>}
       </div>
+      {primary && <div className="card card-pad" style={{ marginTop: 16 }}>
+        <div style={{ fontWeight: 600, marginBottom: 10 }}>Meta identity and conversion assets</div>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(2,1fr)", gap: 10 }}>
+          {([["pageId", "Facebook Page", "PAGE"], ["instagramAccountId", "Instagram account", "INSTAGRAM_ACCOUNT"], ["pixelId", "Pixel", "PIXEL"], ["leadFormId", "Lead form", "LEAD_FORM"], ["appId", "App", "APP"]] as const).map(([field, label, type]) => <label key={field} className="muted" style={{ fontSize: 12, fontWeight: 600 }}>{label}<select value={c[field]} onChange={(event) => set({ [field]: event.target.value } as Partial<Brief>)} style={{ width: "100%", marginTop: 5, padding: 9 }}><option value="">None</option>{assets.filter((asset) => asset.type === type && (type !== "PIXEL" || String(asset.metadata["ad_account_id"]) === primary.externalAccountId)).map((asset) => <option key={asset.id} value={asset.externalId}>{asset.name}</option>)}</select></label>)}
+        </div>
+        <div style={{ fontWeight: 600, marginTop: 16, marginBottom: 8 }}>Placements <span className="muted" style={{ fontWeight: 400 }}>(none selected uses Advantage+ placements)</span></div>
+        <div style={{ display: "flex", gap: 7, flexWrap: "wrap" }}>{["facebook", "instagram", "messenger", "audience_network"].map((placement) => <button key={placement} className={"chip" + (c.placements.includes(placement) ? " on accent" : "")} onClick={() => set({ placements: c.placements.includes(placement) ? c.placements.filter((value) => value !== placement) : [...c.placements, placement] })}>{placement.replaceAll("_", " ")}</button>)}</div>
+      </div>}
     </div>
   );
 }
@@ -646,6 +645,7 @@ function StepBudget({ c, set }: { c: Brief; set: (p: Partial<Brief>) => void }) 
           ))}
         </div>
       </div>
+      {c.budgetMode === "lifetime" && <Field label="End time" hint="Required by Meta for lifetime budgets"><input type="datetime-local" value={c.endTime} onChange={(event) => set({ endTime: event.target.value })} style={inpStyle} /></Field>}
 
       <div style={{ marginTop: 24, display: "flex", alignItems: "center", justifyContent: "space-between" }}>
         <div style={{ fontWeight: 600, fontSize: 14 }}>Distribution across {platforms.length} platform{platforms.length !== 1 ? "s" : ""}</div>
@@ -709,6 +709,28 @@ async function ensureCampaign(c: Brief): Promise<string> {
     ageMax: c.age[1],
     audiences: c.audiences,
     interests: c.interests,
+    metaConfig: c.connectionIds[0] ? {
+      connectionId: c.connectionIds[0],
+      creativeId: c.creative,
+      pageId: c.pageId || null,
+      instagramAccountId: c.instagramAccountId || null,
+      pixelId: c.pixelId || null,
+      conversionEvent: c.objective === "SALES" ? "PURCHASE" : null,
+      callToAction: c.cta,
+      placements: c.placements,
+      specialAdCategories: c.specialAdCategories,
+      nativeTargeting: {
+        geo_locations: { countries: c.geo },
+        age_min: c.age[0],
+        age_max: c.age[1],
+      },
+      nativeConfig: {
+        leadFormId: c.leadFormId || null,
+        appId: c.appId || null,
+        appStoreUrl: c.objective === "APP_PROMOTION" ? c.destValue : null,
+        endTime: c.endTime || null,
+      },
+    } : null,
   };
   if (c.campaignId) {
     await api.patch(`/v1/campaigns/${c.campaignId}`, payload);
@@ -818,7 +840,7 @@ function StepLaunch({ c, onDone }: { c: Brief; onDone: () => void }) {
 
   useEffect(() => () => wsRef.current?.close(), []);
 
-  const allLive = phase === "launching" && c.platforms.length > 0 && c.platforms.every((p) => progress[p] === "live");
+  const allLive = phase === "launching" && c.platforms.length > 0 && c.platforms.every((p) => ["live", "paused"].includes(progress[p]));
   useEffect(() => {
     if (allLive) {
       const t = setTimeout(() => setPhase("done"), 700);
@@ -859,7 +881,7 @@ function StepLaunch({ c, onDone }: { c: Brief; onDone: () => void }) {
       });
 
       const res = await api.post<LaunchResponse>(`/v1/campaigns/${c.campaignId}/launch`, {
-        platforms: c.platforms.map((p) => p.toUpperCase()),
+        connectionIds: c.connectionIds,
         idempotencyKey: c.campaignId,
       });
       setWorkflowId(res.workflowId);
@@ -875,12 +897,12 @@ function StepLaunch({ c, onDone }: { c: Brief; onDone: () => void }) {
         <div className="pop-in" style={{ width: 76, height: 76, borderRadius: 22, background: "var(--go)", color: "#fff", display: "grid", placeItems: "center", margin: "0 auto", boxShadow: "0 12px 30px rgba(18,161,80,.35)" }}>
           <Icon name="check" size={40} stroke={2.4} />
         </div>
-        <h1 style={{ fontSize: 30, marginTop: 22 }}>You&apos;re live.</h1>
-        <p className="mut2" style={{ marginTop: 8, fontSize: 15 }}>One brief fanned out to {c.platforms.length} platform{c.platforms.length > 1 ? "s" : ""}. Metrics will surface as they report back.</p>
+        <h1 style={{ fontSize: 30, marginTop: 22 }}>Created safely.</h1>
+        <p className="mut2" style={{ marginTop: 8, fontSize: 15 }}>The Meta campaign was created paused. Review it, then activate it when you are ready to spend.</p>
         <div style={{ display: "flex", justifyContent: "center", gap: 8, marginTop: 20 }}>
           {c.platforms.map((id) => (
             <div key={id} style={{ display: "flex", alignItems: "center", gap: 6, padding: "6px 11px", background: "var(--go-soft)", borderRadius: 99, fontSize: 12.5, fontWeight: 600, color: "var(--go)" }}>
-              <PMark id={id} size="sm" /> Live
+              <PMark id={id} size="sm" /> Created paused
             </div>
           ))}
         </div>
@@ -969,7 +991,7 @@ function StepLaunch({ c, onDone }: { c: Brief; onDone: () => void }) {
 
 /* ===================== LIVE PREVIEW PANEL ===================== */
 function LivePreview({ c, workspaceName }: { c: Brief; workspaceName: string }) {
-  const grad = c.creative ? GRADS[c.creative] : "var(--surface-3)";
+  const grad = c.creative ? "linear-gradient(135deg,#0F766E,#5EEAD4)" : "var(--surface-3)";
   const [tab, setTab] = useState<"ad" | "obj">("ad");
   const previewPlatform = c.platforms[0] || "meta";
 

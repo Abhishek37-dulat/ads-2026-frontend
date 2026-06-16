@@ -105,7 +105,7 @@ export default function CampaignsPage() {
                           <div style={{ width: 34, height: 34, borderRadius: 8, background: GRADS[OBJ_GRAD[c.objective] ?? "gradient-amber"], flex: "0 0 34px" }} />
                           <div style={{ minWidth: 0 }}>
                             <div style={{ fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", maxWidth: 230 }}>{c.name}</div>
-                            <div className="mono muted" style={{ fontSize: 11 }}>{c.id.slice(0, 8)}</div>
+                            <div className="mono muted" style={{ fontSize: 11 }}>{c.id.slice(0, 8)} · {c.source === "META_IMPORTED" ? "Meta import" : "Relay"}</div>
                           </div>
                         </div>
                       </td>

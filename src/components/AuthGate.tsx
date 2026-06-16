@@ -27,7 +27,11 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  const isPublic = pathname === "/login" || pathname.startsWith("/auth/");
+  const isPublic = pathname === "/login"
+    || pathname.startsWith("/auth/")
+    || pathname === "/privacy"
+    || pathname === "/terms"
+    || pathname === "/data-deletion-status";
 
   useEffect(() => {
     if (!ready) return;

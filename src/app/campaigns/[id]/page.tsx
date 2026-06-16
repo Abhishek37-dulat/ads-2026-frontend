@@ -57,6 +57,7 @@ export default function CampaignDetailPage() {
   );
   const hasMetrics = (analytics ?? []).length > 0;
   const series = [12, 18, 14, 22, 19, 28, 24, 30, 27, 34, 31, 38];
+  const money = (value: number) => `${c.currency || "USD"} ${value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
   return (
     <div className="content">
@@ -73,7 +74,7 @@ export default function CampaignDetailPage() {
               <StatusBadge status={c.status} />
             </div>
             <h2 style={{ color: "#fff", fontSize: 24, textShadow: "0 1px 8px rgba(0,0,0,.3)" }}>{c.name}</h2>
-            <div className="mono" style={{ color: "rgba(255,255,255,.85)", fontSize: 12, marginTop: 4 }}>{c.id.slice(0, 8)} · {c.objective}</div>
+            <div className="mono" style={{ color: "rgba(255,255,255,.85)", fontSize: 12, marginTop: 4 }}>{c.id.slice(0, 8)} · {c.objective} · {c.source === "META_IMPORTED" ? "Imported from Meta" : "Created by Relay"}</div>
           </div>
 
           <div style={{ padding: 18, display: "flex", gap: 9 }}>
@@ -82,13 +83,8 @@ export default function CampaignDetailPage() {
                 <Icon name="pause" size={14} /> Pause
               </button>
             ) : (
-              <Link className="btn btn-accent btn-sm" href="/campaigns/new">
-                <Icon name="rocket" size={14} /> Launch
-              </Link>
+              c.deployments.some((deployment) => deployment.extCampaignId) ? <button className="btn btn-accent btn-sm" disabled={busy} onClick={() => act(() => api.post(`/v1/campaigns/${id}/resume`))}><Icon name="play" size={14} /> Activate</button> : <Link className="btn btn-accent btn-sm" href="/campaigns/new"><Icon name="rocket" size={14} /> Publish</Link>
             )}
-            <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => act(() => api.post(`/v1/analytics/seed?campaignId=${id}`))}>
-              <Icon name="refresh" size={14} /> Seed metrics
-            </button>
             <button className="btn btn-ghost btn-sm" style={{ marginLeft: "auto" }}>
               <Icon name="dots" size={16} />
             </button>
@@ -97,11 +93,12 @@ export default function CampaignDetailPage() {
 
         <div style={{ display: "grid", gridTemplateColumns: "1.6fr 1fr", gap: 18 }}>
           <div>
+            {!c.editable && <div className="card card-pad" style={{ marginBottom: 16, color: "var(--warn)" }}>This imported campaign uses a Meta-native structure Relay does not safely edit. You can still pause, resume, sync, and open it in Meta Ads Manager.</div>}
             {/* metrics */}
             {hasMetrics ? (
               <>
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(4,1fr)", gap: 10, marginBottom: 16 }}>
-                  {([["Spend", fmt.money(totals.spend)], ["Impr.", fmt.num(totals.impr)], ["Clicks", fmt.num(totals.clicks)], ["Conv.", String(totals.conv)]] as [string, string][]).map(([l, v]) => (
+                  {([["Spend", money(totals.spend)], ["Impr.", fmt.num(totals.impr)], ["Clicks", fmt.num(totals.clicks)], ["Conv.", String(totals.conv)]] as [string, string][]).map(([l, v]) => (
                     <div key={l} className="card" style={{ padding: "11px 13px" }}>
                       <div className="muted" style={{ fontSize: 11 }}>{l}</div>
                       <div style={{ fontFamily: "var(--font-display)", fontWeight: 700, fontSize: 19, marginTop: 3 }}>{v}</div>
@@ -117,7 +114,7 @@ export default function CampaignDetailPage() {
               <div className="card card-pad" style={{ marginBottom: 16, textAlign: "center", color: "var(--ink-3)" }}>
                 <Icon name="chart" size={26} className="muted" />
                 <div style={{ fontWeight: 600, marginTop: 8 }}>No metrics yet</div>
-                <div style={{ fontSize: 12.5, marginTop: 3 }}>Click “Seed metrics” to populate the ClickHouse analytics store.</div>
+                <div style={{ fontSize: 12.5, marginTop: 3 }}>Metrics appear after Meta finishes reporting and Relay syncs the account.</div>
               </div>
             )}
 
@@ -133,6 +130,7 @@ export default function CampaignDetailPage() {
                     <div className="muted mono" style={{ fontSize: 11 }}>{d.extCampaignId ?? "—"}</div>
                   </div>
                   <span style={{ textTransform: "capitalize", fontSize: 12.5, fontWeight: 600 }}>{d.status}</span>
+                  {d.platform === "META" && d.extCampaignId && <a className="btn btn-ghost btn-sm" href={`https://adsmanager.facebook.com/adsmanager/manage/campaigns?selected_campaign_ids=${encodeURIComponent(d.extCampaignId)}`} target="_blank" rel="noreferrer">Ads Manager</a>}
                   {d.status === "live" && <span className="live-dot" />}
                 </div>
               ))}
@@ -146,9 +144,11 @@ export default function CampaignDetailPage() {
               {([
                 ["Objective", obj?.name ?? c.objective, obj?.icon ?? "target"],
                 ["Location", c.geo.join(", ") || "—", "pin"],
-                ["Budget", `${fmt.money(c.budgetAmount)} ${c.budgetMode === "daily" ? "/ day" : "lifetime"}`, "dollar"],
+                ["Budget", `${money(c.budgetAmount)} ${c.budgetMode === "daily" ? "/ day" : "lifetime"}`, "dollar"],
                 ["Split", c.split, "sliders"],
                 ["Audiences", c.audiences.join(", ") || "—", "users"],
+                ["Source", c.source === "META_IMPORTED" ? "Imported from Meta" : "Relay", "layers"],
+                ["External status", c.externalStatus ?? "—", "refresh"],
               ] as [string, string, string][]).map(([l, v, ic], i, arr) => (
                 <div key={l} style={{ display: "flex", alignItems: "center", gap: 11, padding: "11px 15px", borderBottom: i < arr.length - 1 ? "1px solid var(--line-2)" : 0 }}>
                   <Icon name={ic} size={15} className="muted" />
